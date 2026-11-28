@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>在庫マップ｜雨 々</title>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4ede2;--ink:#2a2119;--sub:#6e6153;--floor:#e3d4bd;--box:#c9a57a;--boxhi:#dcbc93;--edge:#9c7a52;--line:#d6c6ad;--btn:#2a2119;--btnink:#f4ede2}
+@media(prefers-color-scheme:dark){:root{--bg:#17130e;--ink:#f1e7d8;--sub:#b5a792;--floor:#2a231b;--box:#8a6a45;--boxhi:#a7835a;--edge:#5c452c;--line:#3a3026;--btn:#f1e7d8;--btnink:#17130e}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.55 'Zen Kaku Gothic New',system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,4vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));max-width:1100px;margin:0 auto}
+.back{display:inline-block;font-size:14px;color:var(--sub);text-decoration:none;margin-bottom:10px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+h1{font-size:clamp(30px,6vw,44px);font-weight:900;line-height:1.1;letter-spacing:-.02em;margin:0 0 6px}
+.lead{color:var(--sub);margin:0;font-size:15px}
+.tools{display:flex;gap:8px;flex-wrap:wrap}
+.b{min-height:44px;padding:0 16px;border-radius:22px;border:1.5px solid var(--btn);background:transparent;color:var(--ink);font:700 15px 'Zen Kaku Gothic New',sans-serif;cursor:pointer}
+.b.on,.b.main{background:var(--btn);color:var(--btnink)}
+.b:disabled{opacity:.35;cursor:default}
+.b.del{border-color:#c0392b;color:#c0392b}
+.status{font-size:13px;color:var(--sub);min-height:20px;margin:0 0 8px}
+.wrap{display:grid;gap:24px}
+@media(min-width:820px){.wrap{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:start}}
+.room{background:var(--floor);border-radius:14px;padding:12px;border:1px solid var(--line)}
+.wall{font-size:13px;color:var(--sub);text-align:center;font-weight:700;padding-bottom:6px;border-bottom:3px solid var(--edge);margin-bottom:10px}
+.area{position:relative;aspect-ratio:1/1;width:100%}
+.area.edit{background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:10% 10%;touch-action:none}
+.zone{position:absolute;border:0;padding:4px;border-radius:10px;background:linear-gradient(160deg,var(--boxhi),var(--box));color:#2a1d10;font:900 clamp(12px,3.2vw,17px)/1.2 'Zen Kaku Gothic New',sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;cursor:pointer;box-shadow:inset 0 -3px 0 var(--edge);transition:transform .15s;outline:3px solid transparent;outline-offset:2px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.zone::before{content:'';position:absolute;left:0;right:0;top:42%;height:16%;background:var(--c);opacity:.85}
+.zone span{position:relative;background:rgba(255,250,240,.92);padding:2px 4px;border-radius:5px;white-space:nowrap;pointer-events:none}
+.zone.v span{writing-mode:vertical-rl;padding:6px 2px}
+.area.edit .zone{cursor:grab;outline:2px dashed var(--edge)}
+.zone.drag{cursor:grabbing;transition:none;z-index:5;transform:scale(1.05)}
+.zone.on{outline:3px solid var(--c);transform:scale(1.04);z-index:2}
+.area.dim .zone:not(.on){opacity:.35}
+.pillar{position:absolute;left:32%;top:46%;width:14%;height:20%;background:#2b2622;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#f1e7d8;font-weight:900;font-size:14px;box-shadow:3px 3px 0 rgba(0,0,0,.25);pointer-events:none}
+.front{margin-top:10px;padding-top:8px;border-top:3px dashed var(--edge);text-align:center;font-weight:900;font-size:18px;letter-spacing:.3em}
+.front small{display:block;font-size:13px;letter-spacing:0;font-weight:500;color:var(--sub)}
+.panel{border:1.5px solid var(--btn);border-radius:12px;padding:14px;margin-bottom:14px;display:grid;gap:12px}
+.panel label{font-size:13px;color:var(--sub);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.panel input{flex:1;min-width:140px;font:700 16px 'Zen Kaku Gothic New',sans-serif;padding:10px 12px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
+.sw{width:34px;height:34px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:var(--c)}
+.sw.on{border-color:var(--ink)}
+.size{display:grid;grid-template-columns:auto 44px 44px;gap:6px;align-items:center;font-size:14px}
+.size .b{padding:0;min-width:44px}
+.list{display:grid;gap:8px}
+.item{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;text-align:left;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;cursor:pointer;min-height:48px}
+.item i{width:14px;height:14px;border-radius:3px;background:var(--c)}
+.item b{font-weight:900}
+.item em{font-style:normal;color:var(--sub);font-size:14px;white-space:nowrap}
+.item.on{border-color:var(--c);box-shadow:inset 4px 0 0 var(--c)}
+.empty{color:var(--sub);font-size:14px;padding:12px 0}
+.note{font-size:13px;color:var(--sub);margin-top:12px}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){.zone{transition:none}}
+</style>
+</head>
+<body>
+<div class="band">
+  <a class="back" href="index.html">← 日報アプリにもどる</a>
+  <div class="top">
+    <div>
+      <h1>お酒ストック配置図</h1>
+      <p class="lead" id="lead">探したいお酒や備品をタップすると場所が光ります。</p>
+    </div>
+    <div class="tools">
+      <button class="b" id="undo" disabled>元に戻す</button>
+      <button class="b" id="add" hidden>＋ 箱を追加</button>
+      <button class="b" id="mode">配置を編集</button>
+    </div>
+  </div>
+  <p class="status" id="status">読み込み中…</p>
+  <div class="wrap">
+    <div class="room">
+      <div class="wall">奥（壁側）</div>
+      <div class="area" id="area"><div class="pillar">柱</div></div>
+      <div class="front">手 前<small>入口側から見た向き</small></div>
+    </div>
+    <div>
+      <div class="panel" id="panel" hidden>
+        <div>
+          <label for="nm">箱の名前</label>
+          <div class="row"><input id="nm" maxlength="20" autocomplete="off"><button class="b main" id="save">保存</button></div>
+        </div>
+        <div><label>テープの色</label><div class="row" id="sws"></div></div>
+        <div class="size"><span>横幅</span><button class="b" data-sz="w,-4">－</button><button class="b" data-sz="w,4">＋</button>
+          <span>縦の長さ</span><button class="b" data-sz="h,-4">－</button><button class="b" data-sz="h,4">＋</button></div>
+        <div class="row"><button class="b del" id="del">この箱を削除</button><button class="b" id="close">閉じる</button></div>
+      </div>
+      <div class="list" id="list"></div>
+      <p class="note">箱を動かしたら「配置を編集」から更新してください。変更はスタッフ全員の画面に反映されます。</p>
+    </div>
+  </div>
+</div>
+
+<script>
+{
+// 管理用API（index.html の ADMIN_GAS_URL と同じ）
+const API='https://script.google.com/macros/s/AKfycbwefFzMgcp_5UlkNyeTcIvjU-sULoVdRcCNmRHxIV2XtwkodE2AzX8ehJGBaE5rTIG-Xw/exec';
+const COLORS=['#3b5ba5','#3f9b6b','#8a8178','#b4569b','#4fa3c7','#e0b43c','#d49a1e','#8c1c3b','#d6455b','#b8742a'];
+const $=id=>document.getElementById(id);
+const area=$('area'),list=$('list'),statusEl=$('status'),panel=$('panel');
+let Z=[],cur=null,edit=false,sel=null,drag=null,undo=[],busy=0,loaded=false;
+
+// JSONP（GASはCORSを返さないためscriptタグで呼ぶ）
+function api(params){
+  return new Promise((resolve,reject)=>{
+    const cb='stockCb_'+Date.now()+'_'+Math.floor(Math.random()*1e6);
+    const s=document.createElement('script');
+    const t=setTimeout(()=>{done();reject(new Error('timeout'));},12000);
+    function done(){clearTimeout(t);delete window[cb];s.remove();}
+    window[cb]=res=>{done();res&&res.error?reject(new Error(res.error)):resolve(res);};
+    const q=Object.entries(params).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
+    s.src=API+'?'+q+'&callback='+cb;
+    s.onerror=()=>{done();reject(new Error('network'));};
+    document.body.appendChild(s);
+  });
+}
+
+const where=z=>{
+  const cx=z.x+z.w/2,cy=z.y+z.h/2;
+  const v=cy<33?'奥':cy<66?'中央':'手前',h=cx<35?'左':cx<65?'まんなか':'右';
+  return v==='中央'&&h==='まんなか'?'中央':v+'・'+h;
+};
+const isV=z=>z.h>z.w*1.6;
+const col=c=>/^#[0-9a-fA-F]{6}$/.test(c)?c:'#8a8178';
+
+function render(){
+  area.querySelectorAll('.zone').forEach(e=>e.remove());
+  Z.forEach(z=>{
+    const b=document.createElement('button');
+    b.className='zone'+(isV(z)?' v':'')+(cur===z.id?' on':'');
+    b.dataset.id=z.id;
+    b.style.cssText=`--c:${col(z.c)};left:${z.x}%;top:${z.y}%;width:${z.w}%;height:${z.h}%`;
+    const s=document.createElement('span');s.textContent=z.n;b.appendChild(s);
+    area.appendChild(b);
+    if(s.offsetWidth>b.clientWidth-6&&!isV(z))s.style.whiteSpace='normal';
+  });
+  area.classList.toggle('dim',!!cur&&!edit);
+  area.classList.toggle('edit',edit);
+  list.textContent='';
+  if(loaded&&!Z.length){const p=document.createElement('p');p.className='empty';p.textContent='箱がまだありません。「配置を編集」→「＋ 箱を追加」で作れます。';list.appendChild(p);}
+  [...Z].sort((a,b)=>a.y-b.y||a.x-b.x).forEach(z=>{
+    const b=document.createElement('button');b.className='item'+(cur===z.id?' on':'');b.dataset.id=z.id;
+    b.style.setProperty('--c',col(z.c));
+    const i=document.createElement('i'),n=document.createElement('b'),w=document.createElement('em');
+    n.textContent=z.n;w.textContent=where(z);b.append(i,n,w);list.appendChild(b);
+  });
+  $('undo').disabled=!undo.length;
+  renderPanel();
+}
+function renderPanel(){
+  const z=edit&&Z.find(q=>q.id===sel);
+  panel.hidden=!z;if(!z)return;
+  if(document.activeElement!==$('nm'))$('nm').value=z.n;
+  $('sws').innerHTML=COLORS.map(c=>`<button class="sw${c===z.c?' on':''}" data-c="${c}" style="--c:${c}" aria-label="色"></button>`).join('');
+}
+
+async function load(){
+  if(busy||drag)return;
+  try{
+    const r=await api({mode:'stockGet'});
+    if(busy||drag)return;
+    Z=(r.zones||[]).map(z=>({id:String(z.id),n:String(z.n||'箱'),c:String(z.c||''),x:+z.x||0,y:+z.y||0,w:+z.w||15,h:+z.h||15}));
+    loaded=true;
+    if(cur&&!Z.find(q=>q.id===cur))cur=null;
+    if(sel&&!Z.find(q=>q.id===sel))sel=null;
+    if(statusEl.textContent==='読み込み中…'||statusEl.textContent.startsWith('配置データ'))statusEl.textContent='';
+    render();
+  }catch(e){
+    statusEl.textContent='配置データを読み込めませんでした。電波を確認してください';
+  }
+}
+
+async function write(id,patch,record=true){
+  const z=Z.find(q=>q.id===id);if(!z)return;
+  if(record)undo.push({id,prev:{x:z.x,y:z.y,w:z.w,h:z.h,n:z.n,c:z.c}});
+  Object.assign(z,patch);render();
+  busy++;statusEl.textContent='保存中…';
+  try{await api({mode:'stockSave',id,...patch});statusEl.textContent='保存しました';}
+  catch(e){statusEl.textContent='保存できませんでした。もう一度お試しください';}
+  finally{busy--;}
+}
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+area.addEventListener('pointerdown',e=>{
+  const el=e.target.closest('.zone');if(!el)return;
+  if(!edit){pick(el.dataset.id);return;}
+  const z=Z.find(q=>q.id===el.dataset.id);if(!z)return;
+  drag={id:z.id,el,sx:e.clientX,sy:e.clientY,x0:z.x,y0:z.y,r:area.getBoundingClientRect(),moved:false};
+  el.setPointerCapture(e.pointerId);el.classList.add('drag');
+});
+area.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  const z=Z.find(q=>q.id===drag.id);if(!z)return;
+  if(Math.abs(e.clientX-drag.sx)+Math.abs(e.clientY-drag.sy)>5)drag.moved=true;
+  if(!drag.moved)return;
+  const dx=(e.clientX-drag.sx)/drag.r.width*100,dy=(e.clientY-drag.sy)/drag.r.height*100;
+  drag.nx=Math.round(clamp(drag.x0+dx,0,100-z.w));drag.ny=Math.round(clamp(drag.y0+dy,0,100-z.h));
+  drag.el.style.left=drag.nx+'%';drag.el.style.top=drag.ny+'%';
+});
+const endDrag=()=>{
+  if(!drag)return;const d=drag;drag=null;d.el.classList.remove('drag');
+  if(d.moved&&d.nx!=null){const z=Z.find(q=>q.id===d.id);if(z){undo.push({id:d.id,prev:{x:d.x0,y:d.y0,w:z.w,h:z.h,n:z.n,c:z.c}});write(d.id,{x:d.nx,y:d.ny},false);}}
+  else{sel=d.id;render();}
+};
+area.addEventListener('pointerup',endDrag);
+area.addEventListener('pointercancel',endDrag);
+
+function pick(id){cur=cur===id?null:id;render();}
+list.addEventListener('click',e=>{const b=e.target.closest('.item');if(!b)return;if(edit){sel=b.dataset.id;render();}else pick(b.dataset.id);});
+
+$('mode').addEventListener('click',()=>{
+  edit=!edit;sel=null;cur=null;
+  $('mode').textContent=edit?'編集を終わる':'配置を編集';$('mode').classList.toggle('on',edit);
+  $('add').hidden=!edit;
+  $('lead').textContent=edit?'箱をドラッグで移動、タップで名前・色・大きさを変更できます。':'探したいお酒や備品をタップすると場所が光ります。';
+  render();
+});
+$('save').addEventListener('click',()=>{const n=$('nm').value.trim();if(n&&sel)write(sel,{n});});
+$('nm').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('save').click();}});
+$('sws').addEventListener('click',e=>{const b=e.target.closest('.sw');if(b&&sel)write(sel,{c:b.dataset.c});});
+panel.addEventListener('click',e=>{
+  const b=e.target.closest('[data-sz]');if(!b||!sel)return;
+  const z=Z.find(q=>q.id===sel);if(!z)return;
+  const [k,d]=b.dataset.sz.split(',');const pos=k==='w'?z.x:z.y;
+  write(sel,{[k]:clamp(z[k]+Number(d),8,100-pos)});
+});
+$('close').addEventListener('click',()=>{sel=null;render();});
+$('del').addEventListener('click',async e=>{
+  const b=e.currentTarget;
+  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='本当に削除する';setTimeout(()=>{b.dataset.sure='';b.textContent='この箱を削除';},3000);return;}
+  b.dataset.sure='';b.textContent='この箱を削除';
+  const id=sel;sel=null;Z=Z.filter(q=>q.id!==id);undo=undo.filter(u=>u.id!==id);render();
+  busy++;
+  try{await api({mode:'stockDelete',id});statusEl.textContent='削除しました';}
+  catch(err){statusEl.textContent='削除できませんでした';load();}
+  finally{busy--;}
+});
+$('add').addEventListener('click',async()=>{
+  const data={n:'新しい箱',c:COLORS[Z.length%COLORS.length],x:40,y:80,w:20,h:14};
+  busy++;statusEl.textContent='追加中…';
+  try{
+    const r=await api({mode:'stockSave',...data});
+    Z.push({id:r.id,...data});sel=r.id;statusEl.textContent='追加しました。名前を入力してください';render();
+    $('nm').focus();$('nm').select();
+  }catch(e){statusEl.textContent='追加できませんでした';}
+  finally{busy--;}
+});
+$('undo').addEventListener('click',()=>{const u=undo.pop();if(u)write(u.id,u.prev,false);else render();});
+
+render();
+load();
+// 他のスタッフの変更を取り込む（編集パネルを開いている間は止める）
+setInterval(()=>{if(!document.hidden&&!sel)load();},20000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!sel)load();});
+}
+</script>
+</body>
+</html>

@@ -320,7 +320,9 @@ function shop(){return `
   <div class="qlabel">本日の店舗を<br>選択してください</div>
   <div style="margin-top:16px">
     ${SHOPS.map(n=>`<button class="shop-btn ${S.shop===n?'on':''}" onclick="selectShop('${n}')">${n}</button>`).join('')}
-  </div>`;}
+  </div>
+  <button onclick="openTimecard()" style="width:100%;padding:14px;margin-top:8px;background:none;border:1.5px dashed var(--silk);border-radius:12px;font-family:'DM Sans',sans-serif;font-size:14px;color:var(--muted);cursor:pointer">🕐 タイムカード（出勤・退勤打刻）</button>
+  <a href="stock.html" style="display:block;text-align:center;width:100%;padding:14px;margin-top:8px;border:1.5px dashed var(--silk);border-radius:12px;font-family:'DM Sans',sans-serif;font-size:14px;color:var(--muted);text-decoration:none">📦 在庫マップ（お酒の置き場）</a>`;}
 
 function time(){return `
   <div class="stag">営業時間帯</div>
@@ -618,6 +620,118 @@ function summary(){
   </div>
   <div class="send-status" id="send-status" style="color:var(--matcha)">✓ スプレッドシートに記録されました</div>
   <div class="actrow"><button class="bs" onclick="resetAll()">新しい日報</button></div>`;}
+
+// ══ タイムカード ══════════════════════════════════════
+const SHOP_COORDS={
+  '雨':{lat:36.5723,lng:136.6667},   // 東山1-3-1
+  '々':{lat:36.5606,lng:136.6537}    // 木倉町6-4
+};
+const TC_RADIUS_M=150;
+let tcStaff='', tcShop='';
+
+function openTimecard(){
+  const c=document.getElementById('card');
+  const inner=document.createElement('div');inner.className='ci';
+  inner.innerHTML=timecardView();
+  c.innerHTML='';c.appendChild(inner);
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function timecardView(){
+  const staffTag=tcStaff?`<div class="staff-tag" style="margin-bottom:8px">${tcStaff}<button class="staff-tag-del" onclick="tcStaff='';tcShop='';openTimecard()">×</button></div>`:'';
+  const shopTag=tcShop?`<div class="staff-tag" style="margin-bottom:8px;background:var(--sage)">${tcShop}<button class="staff-tag-del" onclick="tcShop='';openTimecard()">×</button></div>`:'';
+  let body='';
+  if(!tcStaff){
+    body=`
+    <div class="qhint">打刻する名前を入力してください</div>
+    <div class="staff-suggest-wrap">
+      <input type="text" id="tc-input" placeholder="名前を入力（例：りの）"
+        oninput="onTcInput(this.value)"
+        oncompositionupdate="onTcInput(this.value)"
+        oncompositionend="onTcInput(this.value)"
+        autocomplete="off">
+      <div class="suggest-list" id="tc-suggest" style="display:none"></div>
+    </div>`;
+  }else if(!tcShop){
+    body=`
+    <div class="qhint">勤務する店舗を選択してください</div>
+    ${SHOPS.map(n=>`<button class="shop-btn" style="padding:16px;font-size:20px" onclick="tcShop='${n}';openTimecard()">${n}</button>`).join('')}`;
+  }else{
+    body=`
+    <div style="display:flex;gap:10px;margin-top:8px">
+      <button onclick="punch('in')" style="flex:1;padding:22px;background:var(--sage);color:#fff;border:none;border-radius:14px;font-size:16px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif">☀️ 出勤</button>
+      <button onclick="punch('out')" style="flex:1;padding:22px;background:var(--charcoal);color:#fff;border:none;border-radius:14px;font-size:16px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif">🌙 退勤</button>
+    </div>
+    <div style="font-size:11px;color:var(--muted);text-align:center;margin-top:12px;line-height:1.6">📍 打刻時に位置情報を記録します</div>`;
+  }
+  return `
+  <div class="stag">タイムカード</div>
+  <div class="qlabel">出勤・退勤の打刻</div>
+  <div class="staff-tags">${staffTag}${shopTag}</div>
+  ${body}
+  <div class="send-status" id="tc-status" style="white-space:pre-wrap;line-height:1.6"></div>
+  <button class="bs" onclick="render()">← 日報にもどる</button>`;
+}
+function onTcInput(val){
+  const list=document.getElementById('tc-suggest');if(!list)return;
+  const q=val.trim().toLowerCase();if(!q){list.style.display='none';return;}
+  const matches=MEMBERS.filter(m=>{
+    const yomi=MEMBER_YOMI[m]||'';
+    return m.startsWith(q)||yomi.startsWith(q)||yomi.includes(q);
+  });
+  if(matches.length===0){list.style.display='none';return;}
+  list.innerHTML=matches.map(m=>`<div class="suggest-item" onclick="tcStaff='${m}';openTimecard()">${m}　<span style="font-size:11px;color:var(--stone)">${MEMBER_YOMI[m]||''}</span></div>`).join('');
+  list.style.display='block';
+}
+// 2点間距離（m）
+function distM(lat1,lng1,lat2,lng2){
+  const R=6371000, rad=x=>x*Math.PI/180;
+  const dLat=rad(lat2-lat1), dLng=rad(lng2-lng1);
+  const a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLng/2)**2;
+  return Math.round(R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)));
+}
+function punch(type){
+  const status=document.getElementById('tc-status');
+  if(status){status.textContent='📍 位置情報を取得中...';status.style.color='var(--muted)';}
+  const send=(locResult)=>{
+    if(status){status.textContent='送信中...';}
+    if(!ADMIN_GAS_URL){
+      if(status){status.textContent='⚠️ 管理APIが未設定のため打刻できません';status.style.color='var(--terra)';}
+      return;
+    }
+    const cb='tcCallback_'+Date.now();
+    const timer=setTimeout(()=>{cleanup();done(false);},10000);
+    function cleanup(){clearTimeout(timer);delete window[cb];const old=document.getElementById('tcScript');if(old)old.remove();}
+    function done(ok){
+      let msg=ok?`✓ ${tcStaff}さん ${type==='in'?'出勤':'退勤'}を記録しました`:`⚠️ 送信に失敗しました。電波の良い場所でもう一度お試しください`;
+      if(ok&&locResult==='位置情報なし'){
+        msg+='\n⚠️ 位置情報が取得できませんでした。位置情報なしの打刻は管理者に記録されます。設定から位置情報を許可し、店舗到着後の打刻をお願いします。';
+      }
+      if(status){status.textContent=msg;status.style.color=!ok||locResult==='位置情報なし'?'var(--terra)':'var(--matcha)';}
+      if(ok)shToast(`${type==='in'?'出勤':'退勤'}打刻しました！`);
+    }
+    window[cb]=res=>{cleanup();done(!(res&&res.error));};
+    const s=document.createElement('script');
+    s.id='tcScript';
+    s.src=ADMIN_GAS_URL+'?mode=punch&callback='+cb
+      +'&name='+encodeURIComponent(tcStaff)
+      +'&shop='+encodeURIComponent(tcShop)
+      +'&type='+type
+      +'&loc='+encodeURIComponent(locResult);
+    s.onerror=()=>{cleanup();done(false);};
+    document.body.appendChild(s);
+  };
+  if(!navigator.geolocation){send('位置情報なし');return;}
+  navigator.geolocation.getCurrentPosition(
+    pos=>{
+      const {latitude,longitude}=pos.coords;
+      const c=SHOP_COORDS[tcShop];
+      const d=distM(latitude,longitude,c.lat,c.lng);
+      send(d<=TC_RADIUS_M?`✓店内(${d}m)`:`⚠️遠隔(${d>=1000?(d/1000).toFixed(1)+'km':d+'m'})`);
+    },
+    ()=>send('位置情報なし'),
+    {timeout:10000,maximumAge:60000}
+  );
+}
 
 // ══ INTERACTIONS ══════════════════════════════════════
 
