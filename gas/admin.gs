@@ -85,6 +85,16 @@ function doGet(e){
         checkPass(p.pass); result = setMemberActive(p.name, p.active); break;
       case 'sendLine':       // 日報アプリからの自動投稿（パスワード不要）
         result = sendLine(p.text); break;
+      case 'punch':          // タイムカード打刻（日報アプリから・パスワード不要）
+        result = writePunch(p.name, p.shop, p.type, p.loc); break;
+      case 'tcSummary':      // 勤務集計の再計算（管理用）
+        checkPass(p.pass); updateTcSummary(); result = {ok: true}; break;
+      case 'stockGet':       // 在庫マップの配置を取得（誰でも）
+        result = {zones: getStock()}; break;
+      case 'stockSave':      // 在庫マップの箱を追加・更新（誰でも）
+        result = saveStock(p); break;
+      case 'stockDelete':    // 在庫マップの箱を削除（誰でも）
+        result = deleteStock(p.id); break;
       case 'lineStatus':     // LINE設定の確認用
         checkPass(p.pass);
         result = {
@@ -206,4 +216,189 @@ function setMemberActive(name, active){
     }
   }
   throw new Error('メンバーが見つかりません: ' + name);
+}
+
+// ══ タイムカード ═════════════════════════════════════════
+const TC_SHEET_NAME     = 'タイムカード';
+const TC_SUM_SHEET_NAME = '勤務集計';
+
+function tcSheet(){
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let sh = ss.getSheetByName(TC_SHEET_NAME);
+  if(!sh){
+    sh = ss.insertSheet(TC_SHEET_NAME);
+    sh.appendRow(['日付', '名前', '店舗', '種別', '時刻', '位置判定']);
+    const h = sh.getRange(1, 1, 1, 6);
+    h.setBackground('#2c2825'); h.setFontColor('#ffffff'); h.setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+// 打刻を記録。日付は正午基準の「業務日」（深夜1時の退勤は前日扱い）
+function writePunch(name, shop, type, loc){
+  name = String(name || '').trim();
+  if(!name) throw new Error('名前が空です');
+  const sh = tcSheet();
+  const now = new Date();
+  const biz = new Date(now);
+  if(now.getHours() < 12) biz.setDate(biz.getDate() - 1);
+  const dateStr = Utilities.formatDate(biz, 'Asia/Tokyo', 'yyyy/MM/dd');
+  const timeStr = Utilities.formatDate(now, 'Asia/Tokyo', 'HH:mm');
+  sh.appendRow([dateStr, name, String(shop || ''), type === 'in' ? '出勤' : '退勤', timeStr, String(loc || '')]);
+  // 遠隔＝赤、位置情報なし＝黄で行に色付け
+  const lastRow = sh.getLastRow();
+  const l = String(loc || '');
+  if(l.indexOf('遠隔') >= 0)      sh.getRange(lastRow, 1, 1, 6).setBackground('#fee2e2');
+  else if(l === '位置情報なし')   sh.getRange(lastRow, 1, 1, 6).setBackground('#fef9c3');
+  updateTcSummary();
+  return {ok: true};
+}
+
+// 月別・人別の出勤日数と合計勤務時間（h）を「勤務集計」シートに書き出す
+function updateTcSummary(){
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const tc = ss.getSheetByName(TC_SHEET_NAME);
+  if(!tc || tc.getLastRow() < 2) return;
+  let sum = ss.getSheetByName(TC_SUM_SHEET_NAME);
+  if(!sum) sum = ss.insertSheet(TC_SUM_SHEET_NAME);
+  sum.clear();
+
+  const rows = tc.getRange(2, 1, tc.getLastRow() - 1, 6).getValues();
+  // {month: {name: {date: {in, out}}}}
+  const map = {};
+  rows.forEach(function(r){
+    const d = new Date(r[0]);
+    if(isNaN(d)) return;
+    const month = Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy/MM');
+    const dateKey = Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy/MM/dd');
+    const name = String(r[1] || '').trim();
+    const type = String(r[3] || '');
+    const time = String(r[4] || '');
+    if(!name || !time) return;
+    map[month] = map[month] || {};
+    map[month][name] = map[month][name] || {};
+    map[month][name][dateKey] = map[month][name][dateKey] || {};
+    // 同日の複数打刻は 出勤=最初 / 退勤=最後 を採用
+    if(type === '出勤'){
+      if(!map[month][name][dateKey].in) map[month][name][dateKey].in = time;
+    }else{
+      map[month][name][dateKey].out = time;
+    }
+  });
+
+  const out = [['月', '名前', '出勤日数', '合計勤務時間(h)']];
+  Object.keys(map).sort().forEach(function(month){
+    Object.keys(map[month]).sort().forEach(function(name){
+      let days = 0, totalMin = 0;
+      Object.keys(map[month][name]).forEach(function(dateKey){
+        const rec = map[month][name][dateKey];
+        if(rec.in && rec.out){
+          days++;
+          const ip = rec.in.split(':'), op = rec.out.split(':');
+          let mins = (Number(op[0]) * 60 + Number(op[1])) - (Number(ip[0]) * 60 + Number(ip[1]));
+          if(mins < 0) mins += 24 * 60; // 20:00出勤 → 翌1:00退勤 の日跨ぎ対応
+          totalMin += mins;
+        }
+      });
+      out.push([month, name, days, Math.round(totalMin / 6) / 10]);
+    });
+  });
+  sum.getRange(1, 1, out.length, 4).setValues(out);
+  const h = sum.getRange(1, 1, 1, 4);
+  h.setBackground('#2c2825'); h.setFontColor('#ffffff'); h.setFontWeight('bold');
+  sum.setFrozenRows(1);
+}
+
+// ══ 在庫マップ（お酒ストック配置図） ═════════════════════════
+// stock.html から呼ばれる。リンクを知っている人なら誰でも配置を編集できる。
+// 「配置図」シートに 1行=1箱 で保存（id / 名前 / 色 / x / y / 幅 / 高さ / 更新日時）。
+// x・y・幅・高さは置き場全体を100としたときの%。
+const STOCK_SHEET_NAME = '配置図';
+const STOCK_SEED = [
+  ['sake',     '焼酎・日本酒',       '#3b5ba5',  0,  3, 47, 29],
+  ['gin',      'ジン',               '#3f9b6b', 53,  3, 45, 29],
+  ['stock',    '焼酎ストック・色々', '#8a8178',  0, 37, 28, 44],
+  ['ume',      '梅酒',               '#b4569b', 50, 37, 23, 21],
+  ['oshibori', 'おしぼり',           '#4fa3c7', 51, 61, 22, 16],
+  ['beaver',   'ビーバー',           '#e0b43c', 28, 70, 26, 22],
+  ['wh',       'ウイスキー',         '#d49a1e', 77, 37, 22, 56]
+];
+
+function stockSheet(){
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let sh = ss.getSheetByName(STOCK_SHEET_NAME);
+  if(!sh){
+    sh = ss.insertSheet(STOCK_SHEET_NAME);
+    sh.appendRow(['id', '名前', '色', 'x', 'y', '幅', '高さ', '更新']);
+    const h = sh.getRange(1, 1, 1, 8);
+    h.setBackground('#2c2825'); h.setFontColor('#ffffff'); h.setFontWeight('bold');
+    sh.setFrozenRows(1);
+    const now = new Date();
+    sh.getRange(2, 1, STOCK_SEED.length, 8).setValues(STOCK_SEED.map(function(r){ return r.concat([now]); }));
+  }
+  return sh;
+}
+
+function getStock(){
+  const rows = stockSheet().getDataRange().getValues();
+  const out = [];
+  for(let i = 1; i < rows.length; i++){
+    const id = String(rows[i][0] || '').trim();
+    if(!id) continue;
+    out.push({id: id, n: String(rows[i][1] || ''), c: String(rows[i][2] || ''),
+      x: Number(rows[i][3]) || 0, y: Number(rows[i][4]) || 0,
+      w: Number(rows[i][5]) || 15, h: Number(rows[i][6]) || 15});
+  }
+  return out;
+}
+
+function stockNum(v, min, max, def){
+  const n = Number(v);
+  return isNaN(n) ? def : Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function saveStock(p){
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try{
+    const sh = stockSheet();
+    const rows = sh.getDataRange().getValues();
+    let id = String(p.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+    let rowIdx = -1;
+    if(id){
+      for(let i = 1; i < rows.length; i++){ if(String(rows[i][0]) === id){ rowIdx = i + 1; break; } }
+    }else{
+      id = 'z' + Date.now().toString(36);
+    }
+    const old = rowIdx > 0 ? rows[rowIdx - 1] : [id, '新しい箱', '#8a8178', 40, 80, 20, 14];
+    const has = function(k){ return p[k] !== undefined && p[k] !== ''; };
+    const name = has('n') ? String(p.n).trim().slice(0, 20) : String(old[1]);
+    const color = has('c') && /^#[0-9a-fA-F]{6}$/.test(p.c) ? p.c : String(old[2]);
+    const w = has('w') ? stockNum(p.w, 8, 100, 20) : Number(old[5]);
+    const h = has('h') ? stockNum(p.h, 8, 100, 14) : Number(old[6]);
+    const x = has('x') ? stockNum(p.x, 0, 100 - w, 0) : Number(old[3]);
+    const y = has('y') ? stockNum(p.y, 0, 100 - h, 0) : Number(old[4]);
+    const row = [id, name || '箱', color, x, y, w, h, new Date()];
+    if(rowIdx > 0) sh.getRange(rowIdx, 1, 1, 8).setValues([row]);
+    else sh.appendRow(row);
+    return {ok: true, id: id};
+  }finally{
+    lock.releaseLock();
+  }
+}
+
+function deleteStock(id){
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try{
+    const sh = stockSheet();
+    const rows = sh.getDataRange().getValues();
+    for(let i = rows.length - 1; i >= 1; i--){
+      if(String(rows[i][0]) === String(id || '')){ sh.deleteRow(i + 1); return {ok: true}; }
+    }
+    return {ok: true};
+  }finally{
+    lock.releaseLock();
+  }
 }
