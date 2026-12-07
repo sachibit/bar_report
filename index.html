@@ -618,7 +618,7 @@ function summary(){
     <div class="linebox">${buildLine()}</div>
     <button class="copybtn" id="cbtn" onclick="cpLine()">📋 LINEテンプレをコピー</button>
   </div>
-  <div class="send-status" id="send-status" style="color:var(--matcha)">✓ スプレッドシートに記録されました</div>
+  <div class="send-status" id="send-status">${sheetStatusHtml()}</div>
   <div class="actrow"><button class="bs" onclick="resetAll()">新しい日報</button></div>`;}
 
 // ══ タイムカード ══════════════════════════════════════
@@ -943,8 +943,46 @@ function cpLine(){
 }
 
 // ══ SHEET ═════════════════════════════════════════════
+// 送信状態：null=送信中 / true=成功 / false=失敗
+let SHEET_SENT=null;
+function sheetStatusHtml(){
+  if(SHEET_SENT===null)return '<span style="color:var(--muted)">スプレッドシートに送信中…</span>';
+  if(SHEET_SENT)return '<span style="color:var(--matcha)">✓ スプレッドシートに記録されました</span>';
+  return '<span style="color:var(--terra);font-weight:bold">⚠ スプレッドシートに送信できませんでした</span>'
+    +'<br><span style="color:var(--terra)">この日報は端末に保存してあります（次に開いたときにも自動で再送します）</span>'
+    +'<div style="margin-top:10px"><button class="bs" onclick="retrySheet()">🔁 再送信する</button></div>';
+}
+function markSheet(ok){
+  SHEET_SENT=ok;
+  const el=document.getElementById('send-status');if(el)el.innerHTML=sheetStatusHtml();
+}
+// 未送信キュー（失敗した日報を端末に保存）
+const QUEUE_KEY='bar_report_queue';
+function getQueue(){try{return JSON.parse(localStorage.getItem(QUEUE_KEY)||'[]');}catch(e){return [];}}
+function setQueue(q){try{localStorage.setItem(QUEUE_KEY,JSON.stringify(q));}catch(e){}}
+function enqueue(p){const q=getQueue().filter(x=>x.reportId!==p.reportId);q.push(p);setQueue(q);}
+function dequeue(id){setQueue(getQueue().filter(x=>x.reportId!==id));}
+
+// GASへ送信。返事が来たときだけ成功（cb(true)）
+function postReport(payload,cb){
+  const cbName='gasCallback_'+Date.now()+'_'+Math.floor(Math.random()*1e6);
+  let finished=false;
+  const script=document.createElement('script');
+  function finish(ok){
+    if(finished)return;finished=true;
+    clearTimeout(timer);delete window[cbName];script.remove();cb(ok);
+  }
+  const timer=setTimeout(()=>finish(false),15000);
+  window[cbName]=(res)=>{
+    const ng=res&&typeof res==='object'&&(res.ok===false||res.error||res.status==='error');
+    finish(!ng);
+  };
+  script.src=GAS_URL+'?callback='+cbName+'&data='+encodeURIComponent(JSON.stringify(payload));
+  script.onerror=()=>finish(false);
+  document.body.appendChild(script);
+}
+
 function sendToSheet(){
-  const status=document.getElementById('send-status');
   const ords=[];
   FIXED.forEach(({name,unit})=>{const q=+S.fix[name]||0;if(q>0)ords.push(`${name} ${q}${unit}`);});
   S.drops.forEach(o=>{if(o.name&&o.level)ords.push(`${o.name} ${o.level}`);});
@@ -953,7 +991,9 @@ function sendToSheet(){
   const changeDetail=BILLS.filter(b=>(+S.change[b]||0)>0).map(b=>`${BILL_LBL[b]}×${S.change[b]}`).join('、');
   const exchDetail=BILLS.filter(b=>(+S.exchange[b]||0)>0).map(b=>`${BILL_LBL[b]}×${S.exchange[b]}`).join('、');
   const staffFlags={};MEMBERS.forEach(m=>{staffFlags[m]=S.staff.includes(m)?1:0;});
+  if(!S.reportId){S.reportId=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);saveDraft();}
   const payload={
+    reportId:S.reportId,
     shop:shopName(), date:fd(S.date), staff:S.staff.join('・'), groups:S.groups,
     cash:salesCash(), card:salesCard(), other:salesOther(), totalSales:totSales(),
     ticketCash:ticketByPay('cash'), ticketCard:ticketByPay('card'),
@@ -966,17 +1006,33 @@ function sendToSheet(){
     glass:S.glassOk===null?'未確認':S.glassOk?'あり（要確認）':'なし（きれい）',
     memo:S.memo||'', ...staffFlags
   };
-  const enc=encodeURIComponent(JSON.stringify(payload));
-  const cbName='gasCallback_'+Date.now();
-  const timer=setTimeout(()=>{cleanup();done();},8000);
-  function cleanup(){clearTimeout(timer);delete window[cbName];const old=document.getElementById('gasScript');if(old)old.remove();}
-  function done(){clearDraft();if(status){status.textContent='✓ スプレッドシートに記録されました';status.style.color='var(--matcha)';}}
-  window[cbName]=()=>{cleanup();done();};
-  const script=document.createElement('script');
-  script.id='gasScript';script.src=GAS_URL+'?callback='+cbName+'&data='+enc;
-  script.onerror=()=>{cleanup();done();};
-  document.body.appendChild(script);
+  enqueue(payload); // 先に端末へ保存 → 成功したら消す
+  markSheet(null);
+  postReport(payload,(ok)=>{
+    if(ok){dequeue(payload.reportId);clearDraft();}
+    markSheet(ok);
+  });
 }
+function retrySheet(){sendToSheet();}
+
+// 起動時・オンライン復帰時に未送信分を再送
+let flushing=false;
+function flushQueue(){
+  const q=getQueue();if(!q.length||flushing)return;
+  flushing=true;let sent=0;
+  const next=(i)=>{
+    if(i>=q.length){
+      flushing=false;
+      const left=getQueue().length;
+      if(sent)shToast(`未送信だった日報を${sent}件送信しました`);
+      else if(left)shToast(`未送信の日報が${left}件あります（電波の良い所で開き直してください）`);
+      return;
+    }
+    postReport(q[i],(ok)=>{if(ok){dequeue(q[i].reportId);sent++;}next(i+1);});
+  };
+  next(0);
+}
+window.addEventListener('online',flushQueue);
 
 // ══ DRAFT ═════════════════════════════════════════════
 const DRAFT_KEY='bar_report_draft';
@@ -1002,9 +1058,9 @@ function resetAll(){
     change:{10000:0,5000:0,1000:0,500:0,100:0,50:0},
     exchange:{10000:0,5000:0,1000:0,500:0,100:0,50:0},
     diffReason:'',fix:{'氷カット':'','丸氷':'','炭酸':''},iceOk:false,
-    drops:[{name:'',level:''}],frees:[],chk:{},glassOk:null,memo:''
+    drops:[{name:'',level:''}],frees:[],chk:{},glassOk:null,memo:'',reportId:''
   });
-  tNo='';tAmt='';tPay='';LINE_SENT=null;STEPS=buildSteps();st=0;render();
+  tNo='';tAmt='';tPay='';LINE_SENT=null;SHEET_SENT=null;STEPS=buildSteps();st=0;render();
 }
 function shToast(msg){
   const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
@@ -1033,6 +1089,7 @@ function loadMembers(){
 
 loadMembers();
 if(!loadDraft())render();else render();
+setTimeout(flushQueue,1500);
 </script>
 </body>
 </html>
