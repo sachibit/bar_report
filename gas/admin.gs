@@ -264,7 +264,7 @@ function updateTcSummary(){
   if(!sum) sum = ss.insertSheet(TC_SUM_SHEET_NAME);
   sum.clear();
 
-  const rows = tc.getRange(2, 1, tc.getLastRow() - 1, 6).getValues();
+  const rows = tc.getRange(2, 1, tc.getLastRow() - 1, 6).getDisplayValues(); // 時刻がDate型になるのを防ぐ
   // {month: {name: {date: {in, out}}}}
   const map = {};
   rows.forEach(function(r){
