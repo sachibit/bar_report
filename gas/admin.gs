@@ -256,13 +256,13 @@ function writePunch(name, shop, type, loc){
   return {ok: true};
 }
 
-// 位置情報なし・500m以上離れた打刻は受け付けない
+// 位置情報なし・300m以上離れた打刻は受け付けない
 function checkPunchLoc(loc){
   const l = String(loc || '');
   if(l.indexOf('✓店内') !== 0 && l.indexOf('⚠️遠隔') !== 0)
     throw new Error('位置情報がないため打刻できません。ページを再読み込みしてから打刻してください');
   const m = l.match(/遠隔\(([\d.]+)(km|m)\)/);
-  if(m && (m[2] === 'km' ? parseFloat(m[1]) * 1000 : parseFloat(m[1])) >= 500)
+  if(m && (m[2] === 'km' ? parseFloat(m[1]) * 1000 : parseFloat(m[1])) >= 300)
     throw new Error('お店から離れているため打刻できません');
 }
 
