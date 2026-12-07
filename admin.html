@@ -58,6 +58,10 @@ table.adm td.left{text-align:left;white-space:normal}
 .note{font-size:11px;color:var(--stone);line-height:1.7;margin-top:8px}
 .loading{text-align:center;color:var(--muted);font-size:13px;padding:30px 0}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(60px);background:var(--charcoal);color:var(--paper);padding:11px 22px;border-radius:50px;font-size:12px;letter-spacing:.08em;transition:transform .3s;z-index:999;white-space:nowrap;pointer-events:none}
+.tcmiss{display:inline-block;padding:3px 8px;border-radius:6px;font-size:12px;border:1.5px solid var(--terra);color:var(--terra);background:#fff5f0;cursor:pointer;font-family:'DM Sans',sans-serif}
+.tcnow{font-size:12px;color:var(--sage)}
+.tcfix{color:#3b6fb6}
+.tcwarn{font-size:13px;color:var(--terra);margin-bottom:10px;font-weight:500}
 .toast.show{transform:translateX(-50%) translateY(0)}
 @media(max-width:400px){.ci{padding:22px 16px}}
 </style>
@@ -79,6 +83,8 @@ const ADMIN_GAS_URL = 'https://script.google.com/macros/s/AKfycbwefFzMgcp_5UlkNy
 let PASS = sessionStorage.getItem('bar_admin_pass') || '';
 let REPORTS = [];   // 日報全行
 let MEMBERS = [];   // {name,yomi,active}
+let TC = null;      // タイムカード打刻（null=未取得 / 'err'=取得失敗）
+let TC_PAIRS = [];  // 表示中の 日付×人 の行
 let MONTH = (()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;})();
 
 // ══ ユーティリティ ════════════════════════════════════
@@ -174,7 +180,8 @@ async function loadAll(){
   try{
     const [r,m]=await Promise.all([api({mode:'reports',pass:PASS}),api({mode:'allMembers',pass:PASS})]);
     REPORTS=r.reports||[];MEMBERS=m.members||[];
-    renderDash();
+    TC=null;renderDash();
+    loadTc();
   }catch(e){
     if(e.message==='auth'){logout();renderLogin('パスワードの有効期限が切れました。再ログインしてください');}
     else render(`<div class="ci"><div class="err">データを取得できませんでした：${e.message}</div><button class="bs" onclick="loadAll()">再読み込み</button><button class="bs" onclick="logout()">ログアウト</button></div>`);
@@ -209,6 +216,79 @@ function aggStaff(rows){
     });
   });
   return Object.entries(map).sort((a,b)=>b[1].split-a[1].split);
+}
+
+// ── タイムカード ──────────────────────────────────────
+async function loadTc(){
+  try{const d=await api({mode:'tcList',pass:PASS});TC=d.rows||[];}
+  catch(e){TC='err';}
+  renderDash();
+}
+// 「2026/12/07」「2026-12-07」→ 2026-12-07
+function tcIso(v){const m=String(v||'').match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/);return m?`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`:null;}
+function tcTime(v){const m=String(v||'').match(/(\d{1,2}):(\d{2})/);return m?`${m[1].padStart(2,'0')}:${m[2]}`:'';}
+// 正午基準の業務日（打刻側と同じルール）
+function bizToday(){const d=new Date();if(d.getHours()<12)d.setDate(d.getDate()-1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function tcMins(a,b){const[ah,am]=a.split(':').map(Number),[bh,bm]=b.split(':').map(Number);let m=bh*60+bm-(ah*60+am);if(m<0)m+=1440;return m;}
+function fmtH(min){return `${Math.floor(min/60)}:${String(min%60).padStart(2,'0')}`;}
+
+// 日付×人でまとめる（出勤=最初 / 退勤=最後。勤務集計シートと同じルール）
+function tcPairs(){
+  const map={};
+  (TC||[]).forEach(r=>{
+    const d=tcIso(r.date),t=tcTime(r.time),n=String(r.name||'').trim();
+    if(!d||!d.startsWith(MONTH)||!n||!t)return;
+    const k=d+'|'+n;
+    const p=map[k]||(map[k]={date:d,name:n,shop:'',in:'',out:'',remote:false,fixed:false});
+    if(r.shop&&!p.shop)p.shop=r.shop;
+    if(r.type==='出勤'){if(!p.in)p.in=t;}else p.out=t;
+    if(String(r.loc).includes('遠隔'))p.remote=true;
+    if(String(r.loc).startsWith('管理者修正'))p.fixed=true;
+  });
+  return Object.values(map).sort((a,b)=>a.date===b.date?(a.name<b.name?-1:1):(a.date<b.date?1:-1));
+}
+function tcHtml(){
+  if(TC===null)return '<div class="loading">読み込み中…</div>';
+  if(TC==='err')return '<div class="empty">タイムカードを取得できませんでした（GASの更新がまだかもしれません）</div>';
+  TC_PAIRS=tcPairs();
+  if(!TC_PAIRS.length)return '<div class="empty">この月の打刻はまだありません</div>';
+  const today=bizToday();
+  let missOut=0,missIn=0;const tot={};
+  const rows=TC_PAIRS.map((p,i)=>{
+    const working=p.date===today&&p.in&&!p.out;
+    if(!p.out&&!working)missOut++;
+    if(!p.in)missIn++;
+    const inC=p.in?p.in:`<button class="tcmiss" onclick="tcFix(${i},'in')">未打刻 ✎</button>`;
+    const outC=p.out?p.out:working?'<span class="tcnow">勤務中</span>':`<button class="tcmiss" onclick="tcFix(${i},'out')">未打刻 ✎</button>`;
+    let dur='―';
+    if(p.in&&p.out){const m=tcMins(p.in,p.out);dur=fmtH(m);const t=tot[p.name]||(tot[p.name]={days:0,min:0});t.days++;t.min+=m;}
+    const mark=(p.remote?' 📍':'')+(p.fixed?' <span class="tcfix">修</span>':'');
+    return `<tr><td>${fdDisp(p.date)}</td><td>${p.name}${mark}</td><td>${p.shop}</td><td>${inC}</td><td>${outC}</td><td>${dur}</td></tr>`;
+  }).join('');
+  const warn=(missOut||missIn)?`<div class="tcwarn">⚠ 退勤漏れ ${missOut}件${missIn?` ／ 出勤漏れ ${missIn}件`:''}</div>`:'';
+  const totRows=Object.entries(tot).sort((a,b)=>b[1].min-a[1].min)
+    .map(([n,v])=>`<tr><td>${n}</td><td>${v.days}日</td><td>${fmtH(v.min)}</td></tr>`).join('');
+  return `${warn}
+    <div class="tblwrap"><table class="adm">
+      <tr><th>日付</th><th>名前</th><th>店舗</th><th>出勤</th><th>退勤</th><th>時間</th></tr>${rows}
+    </table></div>
+    <div class="note">📍＝店から離れた場所での打刻 ／ <span class="tcfix">修</span>＝管理画面で修正した記録。未打刻を押すと時刻を補えます（元の打刻は消えず、シートに「管理者修正」として追記されます）。</div>
+    ${totRows?`<div class="stitle" style="margin-top:18px">スタッフ別 合計（出勤・退勤がそろった日のみ）</div>
+    <div class="tblwrap"><table class="adm"><tr><th>スタッフ</th><th>日数</th><th>合計時間</th></tr>${totRows}</table></div>`:''}`;
+}
+async function tcFix(i,type){
+  const p=TC_PAIRS[i];if(!p)return;
+  const label=type==='in'?'出勤':'退勤';
+  const v=prompt(`${fdDisp(p.date)} ${p.name}さんの${label}時刻を入力（例 23:30）`,'');
+  if(v===null)return;
+  const t=v.trim().replace('：',':').replace(/^(\d{1,2})(\d{2})$/,'$1:$2');
+  if(!/^\d{1,2}:\d{2}$/.test(t)||+t.split(':')[0]>23||+t.split(':')[1]>59){shToast('時刻は 23:30 の形で入力してください');return;}
+  if(!confirm(`${fdDisp(p.date)} ${p.name}さん\n${label} ${t} を記録します。よろしいですか？`))return;
+  try{
+    await api({mode:'tcFix',pass:PASS,date:p.date.replace(/-/g,'/'),name:p.name,shop:p.shop,type,time:t});
+    shToast(`${p.name}さんの${label}を記録しました`);
+    loadTc();
+  }catch(e){shToast('記録できませんでした：'+e.message);}
 }
 
 // ── ダッシュボード ────────────────────────────────────
@@ -265,6 +345,7 @@ function renderDash(){
   </div>
   <div class="ci"><div class="stitle">店舗別 月間売上累計</div>${shopH}</div>
   <div class="ci"><div class="stitle">スタッフ別 売上・出勤</div>${staffH}</div>
+  <div class="ci"><div class="stitle">勤務記録（タイムカード）</div>${tcHtml()}</div>
   <div class="ci"><div class="stitle">発注履歴</div>${ordH}</div>
   <div class="ci"><div class="stitle">メンバー管理</div>
     ${memH||'<div class="empty">メンバーがいません</div>'}
