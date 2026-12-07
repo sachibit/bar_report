@@ -89,6 +89,10 @@ function doGet(e){
         result = writePunch(p.name, p.shop, p.type, p.loc); break;
       case 'tcSummary':      // 勤務集計の再計算（管理用）
         checkPass(p.pass); updateTcSummary(); result = {ok: true}; break;
+      case 'tcList':         // 打刻一覧（管理画面）
+        checkPass(p.pass); result = {rows: tcListRows()}; break;
+      case 'tcFix':          // 打刻漏れの補正（管理画面）
+        checkPass(p.pass); result = tcFix(p); break;
       case 'stockGet':       // 在庫マップの配置を取得（誰でも）
         result = {zones: getStock()}; break;
       case 'stockSave':      // 在庫マップの箱を追加・更新（誰でも）
@@ -308,6 +312,29 @@ function updateTcSummary(){
   const h = sum.getRange(1, 1, 1, 4);
   h.setBackground('#2c2825'); h.setFontColor('#ffffff'); h.setFontWeight('bold');
   sum.setFrozenRows(1);
+}
+
+// 打刻を全件返す（見た目どおりの文字列で）
+function tcListRows(){
+  const sh = tcSheet();
+  if(sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 6).getDisplayValues()
+    .map(function(r){ return {date:r[0], name:r[1], shop:r[2], type:r[3], time:r[4], loc:r[5]}; });
+}
+
+// 打刻漏れを管理者が補う。元の打刻は消さず「管理者修正」として1行追記する
+function tcFix(p){
+  const date = String(p.date || ''), time = String(p.time || ''), name = String(p.name || '').trim();
+  if(!/^\d{4}\/\d{2}\/\d{2}$/.test(date)) throw new Error('日付の形式が違います');
+  if(!/^\d{1,2}:\d{2}$/.test(time))       throw new Error('時刻の形式が違います');
+  if(!name)                               throw new Error('名前が空です');
+  if(p.type !== 'in' && p.type !== 'out') throw new Error('種別が不正です');
+  const sh = tcSheet();
+  const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm');
+  sh.appendRow([date, name, String(p.shop || ''), p.type === 'in' ? '出勤' : '退勤', time, '管理者修正（' + stamp + '）']);
+  sh.getRange(sh.getLastRow(), 1, 1, 6).setBackground('#dbeafe'); // 修正行＝青
+  updateTcSummary();
+  return {ok: true};
 }
 
 // ══ 在庫マップ（お酒ストック配置図） ═════════════════════════
