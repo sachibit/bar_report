@@ -626,7 +626,9 @@ const SHOP_COORDS={
   '雨':{lat:36.5723,lng:136.6667},   // 東山1-3-1
   '々':{lat:36.5606,lng:136.6537}    // 木倉町6-4
 };
-const TC_RADIUS_M=150;
+const TC_RADIUS_M=150;   // これ以内＝店内
+const TC_BLOCK_M=500;    // これ以上離れていたら打刻不可
+let tcTry=0;
 let tcStaff='', tcShop='';
 
 function openTimecard(){
@@ -703,13 +705,12 @@ function punch(type){
     function cleanup(){clearTimeout(timer);delete window[cb];const old=document.getElementById('tcScript');if(old)old.remove();}
     function done(ok){
       let msg=ok?`✓ ${tcStaff}さん ${type==='in'?'出勤':'退勤'}を記録しました`:`⚠️ 送信に失敗しました。電波の良い場所でもう一度お試しください`;
-      if(ok&&locResult==='位置情報なし'){
-        msg+='\n⚠️ 位置情報が取得できませんでした。位置情報なしの打刻は管理者に記録されます。設定から位置情報を許可し、店舗到着後の打刻をお願いします。';
-      }
-      if(status){status.textContent=msg;status.style.color=!ok||locResult==='位置情報なし'?'var(--terra)':'var(--matcha)';}
+      if(!ok&&errMsg)msg=`⚠️ ${errMsg}`;
+      if(status){status.textContent=msg;status.style.color=ok?'var(--matcha)':'var(--terra)';}
       if(ok)shToast(`${type==='in'?'出勤':'退勤'}打刻しました！`);
     }
-    window[cb]=res=>{cleanup();done(!(res&&res.error));};
+    let errMsg='';
+    window[cb]=res=>{cleanup();if(res&&res.error&&res.error!=='auth')errMsg=String(res.error).replace(/^Error:\s*/,'');done(!(res&&res.error));};
     const s=document.createElement('script');
     s.id='tcScript';
     s.src=ADMIN_GAS_URL+'?mode=punch&callback='+cb
@@ -720,16 +721,38 @@ function punch(type){
     s.onerror=()=>{cleanup();done(false);};
     document.body.appendChild(s);
   };
-  if(!navigator.geolocation){send('位置情報なし');return;}
+  const fail=(html)=>{if(status){status.innerHTML=html;status.style.color='var(--terra)';}};
+  const retryBtn=`<div style="margin-top:10px"><button class="bs" onclick="punch('${type}')">🔁 もう一度</button></div>`;
+  const ua=navigator.userAgent;
+  const inApp=/Line\/|FBAN|FBAV|Instagram/i.test(ua);
+  if(!navigator.geolocation){
+    fail('⚠️ この画面では位置情報が使えないため打刻できません。<br>Safariで開き直してください。');return;
+  }
+  tcTry=(tcTry||0)+1;
   navigator.geolocation.getCurrentPosition(
     pos=>{
+      tcTry=0;
       const {latitude,longitude}=pos.coords;
       const c=SHOP_COORDS[tcShop];
       const d=distM(latitude,longitude,c.lat,c.lng);
+      if(d>=TC_BLOCK_M){
+        fail(`⚠️ お店から${d>=1000?(d/1000).toFixed(1)+'km':d+'m'}離れているため打刻できません。<br>お店に着いてから打刻してください。${retryBtn}`);return;
+      }
       send(d<=TC_RADIUS_M?`✓店内(${d}m)`:`⚠️遠隔(${d>=1000?(d/1000).toFixed(1)+'km':d+'m'})`);
     },
-    ()=>send('位置情報なし'),
-    {timeout:10000,maximumAge:60000}
+    err=>{
+      if(err&&err.code===1){ // 許可されていない
+        tcTry=0;
+        fail('⚠️ 位置情報が許可されていないため打刻できません。<br><br>'
+          +(inApp?'<b>LINEなどアプリの中で開いている場合は、右下（または右上）のメニューから「Safariで開く」を選んでください。</b><br><br>':'')
+          +'<b>iPhoneの設定</b><br>設定 → プライバシーとセキュリティ → 位置情報サービス をオン → 下の方の「Safari Webサイト」→「使用中のみ許可」<br><br>'
+          +'そのあとこのページを再読み込みして、もう一度打刻してください。'+retryBtn);
+      }else{ // 電波・GPSで取れなかった
+        fail('⚠️ 位置情報を取得できませんでした。<br>少し移動するか、窓の近くでもう一度お試しください。'+retryBtn);
+      }
+    },
+    // 2回目以降は精度を上げて長めに待つ
+    tcTry>1?{enableHighAccuracy:true,timeout:20000,maximumAge:0}:{timeout:10000,maximumAge:60000}
   );
 }
 
