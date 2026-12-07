@@ -14,6 +14,10 @@ body{font-family:'DM Sans','Noto Serif JP',sans-serif;background:var(--rice);col
 .hdr-sub{font-size:10px;color:var(--stone);letter-spacing:.25em;text-transform:uppercase;margin-bottom:3px}
 .hdr-title{font-family:'Noto Serif JP',serif;font-weight:300;font-size:20px;color:var(--paper);letter-spacing:.15em}
 a.hdr-title{color:var(--paper);text-decoration:none;display:inline-block}
+.hdr-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.hdr-reload{background:none;border:1px solid var(--stone);color:var(--paper);border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer;font-family:'DM Sans',sans-serif}
+.upd-bar{position:fixed;top:0;left:0;right:0;z-index:1000;background:var(--matcha);color:#fff;font-size:13px;padding:10px 16px;display:none;align-items:center;justify-content:space-between;gap:10px}
+.upd-bar button{background:#fff;color:var(--matcha);border:none;border-radius:8px;padding:6px 14px;font-weight:600;font-size:13px;cursor:pointer}
 .hdr-date{font-size:11px;color:var(--stone);letter-spacing:.08em}
 .prog-wrap{width:100%;max-width:500px;padding:0 20px;margin-bottom:28px}
 .prog-top{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);letter-spacing:.15em;text-transform:uppercase;margin-bottom:7px}
@@ -169,7 +173,7 @@ textarea::placeholder{color:var(--stone)}
 <body>
 <div class="hdr">
   <div><div class="hdr-sub">Daily Report</div><a href="admin.html" class="hdr-title" id="hdr-title">雨 々</a></div>
-  <div class="hdr-date" id="hdate"></div>
+  <div class="hdr-right"><button class="hdr-reload" onclick="hardReload()">↻ 再読み込み</button><div class="hdr-date" id="hdate"></div></div>
 </div>
 <div class="prog-wrap">
   <div class="prog-top"><span id="plabel">STEP 1</span><div class="dots" id="dots"></div></div>
@@ -177,6 +181,7 @@ textarea::placeholder{color:var(--stone)}
 </div>
 <div class="card" id="card"></div>
 <div class="toast" id="toast"></div>
+<div class="upd-bar" id="upd-bar"><span>新しいバージョンがあります</span><button onclick="hardReload()">更新</button></div>
 
 <script>
 // ══ 設定 ══════════════════════════════════════════════
@@ -746,8 +751,12 @@ function punch(type){
         fail('⚠️ 位置情報が許可されていないため打刻できません。<br><br>'
           +(inApp?'<b>LINEなどアプリの中で開いている場合は、右下（または右上）のメニューから「Safariで開く」を選んでください。</b><br><br>':'')
           +'<b>① iPhone全体の設定</b><br>設定 → プライバシーとセキュリティ → 位置情報サービス をオン → 下の方の「Safari Webサイト」→「使用中のみ許可」<br><br>'
-          +'<b>② このサイトの設定</b><br>Safariのアドレスバー左の「ぁあ」（または⋯）→「Webサイトの設定」→「位置情報」→「許可」<br><br>'
-          +'そのあとこのページを再読み込みして、もう一度打刻してください。'+retryBtn);
+          +(IS_STANDALONE
+            ?'<b>② ホーム画面のアプリを開き直す</b><br>①のあと、このアプリを上にスワイプして完全に閉じてから開き直してください。<br><br>'
+             +'<b>それでもダメなとき</b><br>Safariで <u>sachibit.github.io/bar_report</u> を開いて、位置情報を「許可」して打刻してください。<br><br>'
+            :'<b>② このサイトの設定</b><br>Safariのアドレスバー左の「ぁあ」（または⋯）→「Webサイトの設定」→「位置情報」→「許可」<br><br>'
+             +'そのあと「↻ 再読み込み」を押して、もう一度打刻してください。')
+          +retryBtn);
       }else{ // 電波・GPSで取れなかった
         fail('⚠️ 位置情報を取得できませんでした。<br>少し移動するか、窓の近くでもう一度お試しください。'+retryBtn);
       }
@@ -966,6 +975,21 @@ function cpLine(){
   }).catch(()=>shToast('コピーできませんでした'));
 }
 
+// ══ 再読み込み・更新チェック ════════════════════════
+const IS_STANDALONE=navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
+function hardReload(){try{saveDraft();}catch(e){}location.replace(location.pathname+'?v='+Date.now()+location.hash);}
+// 公開中のページを取りに行き、今動いているスクリプトと違えば「更新」バーを出す
+function checkUpdate(){
+  const mine=(document.querySelector('script:not([src])')||{}).textContent||'';
+  fetch(location.pathname+'?check='+Date.now(),{cache:'no-store'})
+    .then(r=>r.ok?r.text():'')
+    .then(html=>{
+      const m=html.match(/<script>([\s\S]*?)<\/script>/);
+      if(m&&mine&&m[1].trim()!==mine.trim())document.getElementById('upd-bar').style.display='flex';
+    }).catch(()=>{});
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkUpdate();});
+
 // ══ SHEET ═════════════════════════════════════════════
 // 送信状態：null=送信中 / true=成功 / false=失敗
 let SHEET_SENT=null;
@@ -1114,6 +1138,7 @@ function loadMembers(){
 loadMembers();
 if(!loadDraft())render();else render();
 setTimeout(flushQueue,1500);
+setTimeout(checkUpdate,2500);
 </script>
 </body>
 </html>
